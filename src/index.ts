@@ -15,3 +15,5 @@ export { RtspView, type RtspViewProps } from './RtspView';
 
 export { EscPos, printRaw } from './protocols/escpos';
 export { toBase64, fromBase64, utf8Encode, utf8Decode, concatBytes } from './utils/bytes';
+
+export * from './camera';

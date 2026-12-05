@@ -8,3 +8,12 @@ ios/build/
 
 # Private reverse-engineering notes: keep out of the public repo
 document/
+
+# Example app: dependencies and generated native projects
+example/node_modules/
+example/android/
+example/ios/
+example/.expo/
+
+# Generated mock-camera frames (run tools/make-frames.swift)
+tools/frames/

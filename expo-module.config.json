@@ -4,6 +4,9 @@
     "modules": ["DeviceLinkModule"]
   },
   "android": {
-    "modules": ["expo.modules.devicelink.DeviceLinkModule"]
+    "modules": [
+      "expo.modules.devicelink.DeviceLinkModule",
+      "expo.modules.devicelink.DeviceLinkCameraModule"
+    ]
   }
 }
