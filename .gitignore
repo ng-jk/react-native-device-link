@@ -1,0 +1,10 @@
+node_modules/
+build/
+android/build/
+android/.gradle/
+ios/build/
+*.log
+.DS_Store
+
+# Private reverse-engineering notes: keep out of the public repo
+document/

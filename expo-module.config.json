@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["DeviceLinkModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.devicelink.DeviceLinkModule"]
+  }
+}

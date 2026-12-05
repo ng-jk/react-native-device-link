@@ -1,0 +1,53 @@
+{
+  "name": "react-native-device-link",
+  "version": "0.1.0",
+  "description": "Native TCP, UDP, mDNS, BLE, USB and Wi-Fi transports plus an RTSP view, for connecting React Native apps to printers, cameras and other local devices",
+  "main": "build/index.js",
+  "types": "build/index.d.ts",
+  "files": [
+    "build",
+    "src",
+    "android/build.gradle",
+    "android/src",
+    "ios",
+    "app.plugin.js",
+    "expo-module.config.json"
+  ],
+  "scripts": {
+    "build": "expo-module build",
+    "clean": "expo-module clean",
+    "lint": "expo-module lint",
+    "prepare": "expo-module prepare",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": [
+    "react-native",
+    "expo",
+    "tcp",
+    "udp",
+    "mdns",
+    "bonjour",
+    "ble",
+    "usb",
+    "printer",
+    "escpos",
+    "rtsp",
+    "camera"
+  ],
+  "license": "MIT",
+  "author": "",
+  "homepage": "",
+  "devDependencies": {
+    "@expo/config-plugins": "latest",
+    "@types/react": "latest",
+    "expo": "latest",
+    "expo-module-scripts": "latest",
+    "react-native": "latest",
+    "typescript": "latest"
+  },
+  "peerDependencies": {
+    "expo": "*",
+    "react": "*",
+    "react-native": "*"
+  }
+}

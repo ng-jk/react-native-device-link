@@ -1,0 +1,26 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.devicelink'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.devicelink"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+  }
+  lintOptions {
+    abortOnError false
+  }
+}
+
+dependencies {
+  implementation "androidx.core:core-ktx:1.13.1"
+  // RTSP playback for RtspView
+  implementation "androidx.media3:media3-exoplayer:1.5.1"
+  implementation "androidx.media3:media3-exoplayer-rtsp:1.5.1"
+  implementation "androidx.media3:media3-ui:1.5.1"
+}
