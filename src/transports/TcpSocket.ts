@@ -80,7 +80,7 @@ export class TcpSocket {
   read(options: { until?: (buffer: Uint8Array) => boolean; timeoutMs?: number } = {}): Promise<Uint8Array> {
     const { until, timeoutMs = 5_000 } = options;
     return new Promise((resolve, reject) => {
-      let buffer = new Uint8Array(0);
+      let buffer: Uint8Array = new Uint8Array(0);
       const done = (error?: Error) => {
         clearTimeout(timer);
         offData();

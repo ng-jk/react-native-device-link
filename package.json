@@ -1,6 +1,6 @@
 {
   "name": "react-native-device-link",
-  "version": "0.1.0",
+  "version": "0.1.0-alpha.0",
   "description": "Native TCP, UDP, mDNS, BLE, USB and Wi-Fi transports plus an RTSP view, for connecting React Native apps to printers, cameras and other local devices",
   "main": "build/index.js",
   "types": "build/index.d.ts",
@@ -34,16 +34,24 @@
     "rtsp",
     "camera"
   ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ng-jk/react-native-device-link.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ng-jk/react-native-device-link/issues"
+  },
+  "homepage": "https://github.com/ng-jk/react-native-device-link#readme",
+  "author": "ng-jk",
   "license": "MIT",
-  "author": "",
-  "homepage": "",
   "devDependencies": {
-    "@expo/config-plugins": "latest",
-    "@types/react": "latest",
-    "expo": "latest",
-    "expo-module-scripts": "latest",
-    "react-native": "latest",
-    "typescript": "latest"
+    "@expo/config-plugins": "~58.0.14",
+    "@types/react": "~19.3.3",
+    "expo": "~58.1.1",
+    "expo-module-scripts": "^56.0.3",
+    "react": "19.3.1",
+    "react-native": "0.88.1",
+    "typescript": "~5.9.3"
   },
   "peerDependencies": {
     "expo": "*",
