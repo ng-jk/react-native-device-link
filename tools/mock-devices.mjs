@@ -233,6 +233,40 @@ setInterval(() => {
   c.on('error', () => {});
 }, 10000);
 
+// ---------------------------------------------------------------- discovery: SSDP responder (UDP 1900)
+// mDNS is advertised by macOS itself; run alongside:
+//   dns-sd -R "DeviceLink Mock Printer" _pdl-datastream._tcp local 9100
+//   dns-sd -R "DeviceLink Mock Camera" _http._tcp local 8196 path=/
+{
+  const ssdp = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+  ssdp.on('message', (msg, rinfo) => {
+    const text = msg.toString('latin1');
+    if (!text.startsWith('M-SEARCH')) return;
+    const st = /^ST:\s*(.+)$/im.exec(text)?.[1]?.trim() ?? 'ssdp:all';
+    const reply = [
+      'HTTP/1.1 200 OK',
+      'CACHE-CONTROL: max-age=1800',
+      `ST: ${st === 'ssdp:all' ? 'urn:schemas-upnp-org:device:Basic:1' : st}`,
+      'USN: uuid:devicelink-mock-camera::urn:schemas-upnp-org:device:Basic:1',
+      'SERVER: DeviceLinkMock/1.0 UPnP/1.0',
+      'LOCATION: http://0.0.0.0:8196/',
+      'EXT:',
+      '',
+      '',
+    ].join('\r\n');
+    ssdp.send(reply, rinfo.port, rinfo.address);
+    log('SSDP', `M-SEARCH from ${rinfo.address}:${rinfo.port} st=${st}`);
+  });
+  ssdp.bind(1900, () => {
+    try {
+      ssdp.addMembership('239.255.255.250');
+    } catch (e) {
+      log('SSDP', `multicast join failed: ${e.message}`);
+    }
+    log('SSDP', 'listening on UDP 1900');
+  });
+}
+
 // ---------------------------------------------------------------- generic: echo + printer
 net.createServer((s) => s.pipe(s)).listen(7000, () => log('ECHO', 'TCP echo on 7000'));
 {

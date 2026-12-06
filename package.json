@@ -1,6 +1,6 @@
 {
   "name": "react-native-device-link",
-  "version": "0.1.0-alpha.0",
+  "version": "0.1.0-alpha.1",
   "description": "Native TCP, UDP, mDNS, BLE, USB and Wi-Fi transports plus an RTSP view, for connecting React Native apps to printers, cameras and other local devices",
   "main": "build/index.js",
   "types": "build/index.d.ts",

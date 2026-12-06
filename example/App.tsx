@@ -2,7 +2,13 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
+  Ble,
   CameraPreview,
+  discoverServices,
+  joinWifi,
+  releaseWifi,
+  ssdpSearch,
+  Usb,
   type CameraTransport,
   DeviceLinkCamera,
   EscPos,
@@ -12,6 +18,21 @@ import {
   UdpSocket,
   utf8Decode,
 } from 'react-native-device-link';
+
+// ESP32 test device (tools/esp32-testdevice): its own Wi-Fi AP, a BLE printer and a USB device.
+const ESP_SSID = 'DeviceLink-Cam';
+const ESP_PASS = 'devicelink';
+const ESP_HOST = '192.168.4.1';
+const BLE_NAME = 'DeviceLink-Printer';
+const BLE_SERVICE = '18f0';
+const BLE_WRITE = '2af1';
+const BLE_NOTIFY = '2af0';
+
+const receipt = () =>
+  new EscPos().init().align('center').bold().line('DEVICE LINK').bold(false).line('test receipt').qr('hello').feed(2).cut().build();
+
+const withTimeout = <T,>(p: Promise<T>, ms: number, what: string) =>
+  Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error(`${what} timed out`)), ms))]);
 
 // 10.0.2.2 is the Mac itself as seen from the Android emulator (where the mock camera runs).
 const DEFAULT_HOST = '10.0.2.2';
@@ -138,8 +159,91 @@ export default function App() {
           <Btn
             label="Print :9100"
             onPress={run('print', () =>
-              printRaw(host, new EscPos().init().align('center').bold().line('DEVICE LINK').bold(false).line('test receipt').qr('hello').feed(2).cut().build())
+              printRaw(host, receipt())
             )}
+          />
+        </Row>
+        <Text style={styles.h}>Discovery</Text>
+        <Row>
+          <Btn label="mDNS printers" onPress={run('mdns printers', () => discoverServices('_pdl-datastream._tcp', 4000))} />
+          <Btn label="mDNS http" onPress={run('mdns http', () => discoverServices('_http._tcp', 4000))} />
+          <Btn
+            label="SSDP"
+            onPress={run('ssdp', async () => (await ssdpSearch({ timeoutMs: 3000 })).map((r) => `${r.host} ${r.server ?? ''} ${r.st ?? ''}`))}
+          />
+        </Row>
+        <Text style={styles.h}>Bluetooth LE (ESP32 printer)</Text>
+        <Row>
+          <Btn
+            label="BLE scan"
+            onPress={run('ble scan', async () => {
+              const seen = new Map<string, string>();
+              const stop = Ble.startScan((d) => seen.set(d.id, `${d.name ?? '?'} ${d.rssi}`));
+              await new Promise((r) => setTimeout(r, 5000));
+              stop();
+              return [...seen.values()].sort((a, b) => Number(b.startsWith(BLE_NAME)) - Number(a.startsWith(BLE_NAME))).slice(0, 8);
+            })}
+          />
+          <Btn
+            label="BLE print"
+            onPress={run('ble print', async () => {
+              const device = await withTimeout(
+                new Promise<string>((res) => {
+                  const stop = Ble.startScan((d) => {
+                    if (d.name === BLE_NAME) {
+                      stop();
+                      res(d.id);
+                    }
+                  });
+                }),
+                10000,
+                'BLE scan'
+              );
+              const conn = await Ble.connect(device);
+              try {
+                const reply = new Promise<string>((res) => {
+                  void conn.subscribe(BLE_SERVICE, BLE_NOTIFY, (d) => res(utf8Decode(d)));
+                });
+                await new Promise((r) => setTimeout(r, 300));
+                await conn.write(BLE_SERVICE, BLE_WRITE, receipt(), { withResponse: true });
+                return `mtu=${conn.mtu} printer says: ${await withTimeout(reply, 5000, 'BLE reply')}`;
+              } finally {
+                conn.disconnect();
+              }
+            })}
+          />
+        </Row>
+        <Text style={styles.h}>Camera Wi-Fi (ESP32 hotspot)</Text>
+        <Row>
+          <Btn
+            label="Join ESP32 Wi-Fi"
+            onPress={run('join wifi', async () => {
+              await joinWifi(ESP_SSID, ESP_PASS);
+              setHost(ESP_HOST);
+              setTransport('mjpeg-http');
+              return `joined ${ESP_SSID}, host set to ${ESP_HOST}`;
+            })}
+          />
+          <Btn label="Release Wi-Fi" onPress={run('release wifi', async () => releaseWifi())} />
+        </Row>
+        <Text style={styles.h}>USB (OTG)</Text>
+        <Row>
+          <Btn label="USB list" onPress={run('usb list', async () => Usb.list())} />
+          <Btn
+            label="USB print"
+            onPress={run('usb print', async () => {
+              const dev = Usb.list()[0];
+              if (!dev) throw new Error('no USB device');
+              if (!(await Usb.requestPermission(dev.name))) throw new Error('permission denied');
+              const conn = await Usb.open(dev.name);
+              try {
+                const reply = new Promise<string>((res) => conn.onData((d) => res(utf8Decode(d))));
+                await conn.write(receipt());
+                return `${dev.productName ?? dev.name} says: ${await withTimeout(reply, 3000, 'USB reply')}`;
+              } finally {
+                conn.close();
+              }
+            })}
           />
         </Row>
         {log.map((l, i) => (

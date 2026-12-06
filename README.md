@@ -2,6 +2,81 @@
 
 An Expo Module that connects React Native apps to local devices such as printers and cameras.
 
+> **Alpha.** The Android side has been tested on a real phone. iOS code exists but nobody has run it yet.
+> See [Status](#status) for exactly what is confirmed.
+
+## Status
+
+Tested on 2026-12-06 with `0.1.0-alpha.1`.
+
+**Test rig**
+- Phone: OPPO Reno5 F (Android 13, ColorOS 13, MediaTek), over Wi-Fi and USB OTG.
+- Emulator: Android 17 (API 37) on an Apple Silicon Mac.
+- Test devices:
+  - An ESP32-S3 running [`tools/esp32-testdevice`](tools/esp32-testdevice). It acts as a camera hotspot, a BLE printer and a USB printer.
+  - A Node mock, [`tools/mock-devices.mjs`](tools/mock-devices.mjs), that impersonates every camera transport and a printer.
+
+Legend:
+- ✅ **Confirmed**: works on a real Android phone.
+- 🟢 **Working**: works on the emulator and against mocks, not yet on real hardware.
+- 🟡 **On track**: being built now.
+- ⚪ **Pending**: not started, or written but never run.
+
+| Feature | Android | iOS |
+|---|---|---|
+| TCP socket (write, read, close) | ✅ | ⚪ written, untested |
+| UDP socket (unicast echo) | ✅ | ⚪ written, untested |
+| UDP broadcast / multicast | 🟢 SSDP on home Wi-Fi | ⚪ needs Apple multicast entitlement |
+| mDNS browse + resolve (`discoverServices`) | ✅ home Wi-Fi and the camera's AP | ⚪ written, untested |
+| SSDP search (`ssdpSearch`) | ✅ | ⚪ needs multicast entitlement |
+| Raw printer over TCP 9100 (`printRaw` + `EscPos`) | ✅ | ⚪ |
+| BLE scan / connect / write / notify | ✅ ESP32 BLE printer, write with response, notify reply | ⚪ written, untested |
+| USB printer (bulk OUT + IN reply, permission) | ✅ ESP32 vendor device over OTG | ❌ not possible (MFi only) |
+| Join device Wi-Fi AP (`joinWifi` / `releaseWifi`) | ✅ ESP32 hotspot, then stream/print/mDNS over it | ⚪ written, untested |
+| `RtspView` | 🟢 ExoPlayer, not tried with a real RTSP camera | ⚪ placeholder only |
+| **Wi-Fi camera module** (`DeviceLinkCamera`, Android only) | | |
+| A: `uav-udp` reliable UDP MJPEG | ✅ against mock | ⚪ no iOS module yet |
+| B: `rtl-http` handshake + MJPEG | ✅ against mock | ⚪ |
+| C: `mtk-http` MJPEG + commands + button + stills | ✅ against mock | ⚪ |
+| D: `mrkv-tcp` MJPEG / H.264 + button | ✅ against mock | ⚪ |
+| Generic `mjpeg-http` | ✅ ESP32 camera hotspot | ⚪ |
+| Snapshot and MP4 recording | ✅ | ⚪ |
+| USB (UVC) cameras | 🟡 in progress | ⚪ iPadOS only, needs a real iPad |
+| JS adapters: ZPL / TSPL, IPP, ONVIF, WS-Discovery, PTP/IP | ⚪ | ⚪ |
+| Image to printer raster (dithering) | ⚪ | ⚪ |
+| Bluetooth Classic SPP (old receipt printers) | ⚪ | ❌ not possible (MFi only) |
+
+"Against mock" means the transport was checked on a real phone against a
+mock that talks the same protocol, not against the actual camera model.
+
+### Known device quirks
+
+- **ColorOS (OPPO / OnePlus / realme):**
+  - `adb shell pm grant` is silently ignored, so permissions must be allowed on screen.
+  - `joinWifi` first shows an app chooser; pick "Settings".
+  - USB OTG switches itself off after a few minutes idle.
+- **Android `joinWifi`** binds the whole app to the device network. Metro reloads and the internet are unreachable until `releaseWifi()`.
+- **ESP32 Arduino core 4.0.0:** `USBVendor` never receives data, so the host's bulk writes stall. This is a core bug, not the library's. [`tools/esp32-testdevice`](tools/esp32-testdevice) shows the workaround.
+
+### Help wanted: test reports and patches from other devices
+
+So far only one phone and simulated devices have been tested. Reports and patches are very welcome, especially for:
+
+- **iOS / iPadOS:** everything in the iOS column.
+- **Other Android brands:** Samsung, Pixel, Xiaomi and so on, especially for `joinWifi`, BLE and USB permissions.
+- **Real printers:** Epson, Star, Xprinter and other ESC/POS printers, over Wi-Fi, BLE or USB.
+- **Real Wi-Fi cameras** behind transports A–D, and RTSP cameras.
+- **USB cameras (UVC)** once that lands.
+
+Please [open an issue](https://github.com/ng-jk/react-native-device-link/issues) with:
+- the device model and OS version;
+- the feature you tried;
+- what happened, with logs if you have them.
+
+You can also send a PR. The [example app](example) has a button for each feature.
+
+## Design
+
 The native layer is kept small. It covers only what JavaScript cannot do:
 
 | Native (Kotlin / Swift) | Android | iOS |
@@ -55,6 +130,7 @@ import {
   discoverServices, ServiceTypes, ssdpSearch,
   TcpSocket, UdpSocket, EscPos, printRaw,
   Ble, Usb, joinWifi, releaseWifi, RtspView,
+  DeviceLinkCamera, CameraPreview, // Wi-Fi camera module (Android)
 } from 'react-native-device-link';
 
 await requestAndroidPermissions(['ble', 'wifi']);
@@ -88,6 +164,8 @@ if (dev && (await Usb.requestPermission(dev.name))) {
   usb.close();
 }
 
+// Wi-Fi cameras (Android): DeviceLinkCamera + <CameraPreview>, options in src/camera/types.ts
+// transports: 'uav-udp' | 'rtl-http' | 'mtk-http' | 'mrkv-tcp' | 'mjpeg-http'
 // Camera on its own hotspot, then live video
 await joinWifi('CAMERA-1234', 'password');
 <RtspView style={{ width: 320, height: 180 }} url="rtsp://192.168.1.1:554/live" />
@@ -103,14 +181,6 @@ releaseWifi();
 - **iOS Local Network permission** has no request API. The prompt appears on first socket or browse. Until it is allowed, mDNS waits and TCP connects fail.
 - **BLE** operations per device are queued in JS. Writes without response are flow-controlled natively.
 
-## Still to do
-
-- [ ] iOS `RtspView`: add MobileVLCKit (simplest) or FFmpeg + VideoToolbox into `ios/RtspView.swift`
-- [ ] JS protocol adapters: ZPL / TSPL (labels), IPP (office printers via `fetch`), ONVIF (SOAP via `fetch`), WS-Discovery (UDP 3702), PTP/IP (TCP 15740)
-- [ ] Image to printer raster (dithering), possibly native for speed
-- [ ] Optional: Bluetooth Classic SPP on Android for older receipt printers
-- [ ] Example app and tests
-
 ## Layout
 
 ```
@@ -124,4 +194,7 @@ ios/
   TcpManager.swift UdpManager.swift MdnsManager.swift BleManager.swift
   WifiController.swift RtspView.swift
 app.plugin.js            Expo config plugin (Info.plist, entitlements, manifest)
+example/                 Expo test app with a button per feature
+tools/mock-devices.mjs   Node mock of every camera transport, printer and SSDP
+tools/esp32-testdevice/  ESP32-S3 firmware: camera hotspot + BLE printer + USB printer
 ```
