@@ -16,6 +16,7 @@ import {
   requestAndroidPermissions,
   TcpSocket,
   UdpSocket,
+  UsbCamera,
   utf8Decode,
 } from 'react-native-device-link';
 
@@ -50,6 +51,7 @@ export default function App() {
   const [transport, setTransport] = useState<CameraTransport>('uav-udp');
   const [status, setStatus] = useState('idle');
   const [frames, setFrames] = useState(0);
+  const [usbCam, setUsbCam] = useState<string | null>(null);
   const [log, setLog] = useState<string[]>([]);
   const frameCount = useRef(0);
 
@@ -125,6 +127,35 @@ export default function App() {
           <Btn label="Capture" onPress={run('mtk capture', () => cam().sendMtkCommandAsync('capture'))} />
           <Btn label="Multi ×3" onPress={run('mtk multi', () => cam().sendMtkCommandAsync('mode-multi', 3))} />
           <Btn label="Stills" onPress={run('mtk stills', () => cam().downloadMtkStillsAsync({ host }))} />
+        </Row>
+        <Text style={styles.h}>USB camera (UVC, transport F){UsbCamera.isSupported ? '' : ' · Android only'}</Text>
+        <Row>
+          <Btn
+            label="List USB cams"
+            onPress={run('usb cams', async () => {
+              const cams = await UsbCamera.list();
+              setUsbCam(cams[0]?.name ?? null);
+              return cams.map((c) => `${c.name} ${c.productName ?? ''} ${c.vendorId.toString(16)}:${c.productId.toString(16)}`);
+            })}
+          />
+          <Btn
+            label="Open"
+            onPress={run('usb open', async () => {
+              const name = usbCam ?? (await UsbCamera.list())[0]?.name;
+              if (!name) throw new Error('No USB camera attached');
+              setUsbCam(name);
+              const info = await UsbCamera.open(name);
+              return (info.formats ?? []).map((f) => `${f.format} ${f.width}x${f.height}@${f.fps[0] ?? '?'}`);
+            })}
+          />
+          <Btn label="Stream 640×480" onPress={run('usb stream', () => UsbCamera.startStream({ width: 640, height: 480 }))} />
+          <Btn label="Stream 1280×720" onPress={run('usb stream', () => UsbCamera.startStream({ width: 1280, height: 720 }))} />
+          <Btn label="YUYV" onPress={run('usb yuyv', () => UsbCamera.startStream({ format: 'yuyv', width: 640, height: 480 }))} />
+        </Row>
+        <Row>
+          <Btn label="Stop" onPress={run('usb stop', () => UsbCamera.stopStream())} />
+          <Btn label="Snapshot" onPress={run('usb snapshot', () => UsbCamera.snapshot())} />
+          <Btn label="Close" onPress={run('usb close', () => UsbCamera.close())} />
         </Row>
         <Text style={styles.h}>Generic transports</Text>
         <Row>

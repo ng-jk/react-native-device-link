@@ -7,13 +7,17 @@ An Expo Module that connects React Native apps to local devices such as printers
 
 ## Status
 
-Tested on 2026-12-06 with `0.1.0-alpha.1`.
+Tested on 2026-12-06 with `0.1.0-alpha.2`.
+
+**New in `0.1.0-alpha.2`:** USB (UVC) webcams on Android (`UsbCamera`, transport F), tested with
+live video from a real camera sensor. USB devices that include a camera now ask for the Android
+`CAMERA` permission before the USB dialog, which Android requires.
 
 **Test rig**
 - Phone: OPPO Reno5 F (Android 13, ColorOS 13, MediaTek), over Wi-Fi and USB OTG.
 - Emulator: Android 17 (API 37) on an Apple Silicon Mac.
 - Test devices:
-  - An ESP32-S3 running [`tools/esp32-testdevice`](tools/esp32-testdevice). It acts as a camera hotspot, a BLE printer and a USB printer.
+  - An ESP32-S3-CAM board (OV3660 camera) running [`tools/esp32-testdevice`](tools/esp32-testdevice). It acts as a camera hotspot, a BLE printer, and a USB printer that is also a USB (UVC) camera. On a board with a camera sensor both cameras send live video; otherwise stored test frames.
   - A Node mock, [`tools/mock-devices.mjs`](tools/mock-devices.mjs), that impersonates every camera transport and a printer.
 
 Legend:
@@ -41,7 +45,7 @@ Legend:
 | D: `mrkv-tcp` MJPEG / H.264 + button | ✅ against mock | ⚪ |
 | Generic `mjpeg-http` | ✅ ESP32 camera hotspot | ⚪ |
 | Snapshot and MP4 recording | ✅ | ⚪ |
-| USB (UVC) cameras | 🟡 in progress | ⚪ iPadOS only, needs a real iPad |
+| USB (UVC) cameras (`UsbCamera`, transport F) | ✅ ESP32-S3 camera board (OV3660) as a UVC camera over OTG: live MJPEG 640×480 at ~10 fps, YUY2, isochronous, snapshot, while printing over the same cable | ❌ iPhone: no API · ⚪ iPadOS 17+: not implemented, needs a real iPad |
 | JS adapters: ZPL / TSPL, IPP, ONVIF, WS-Discovery, PTP/IP | ⚪ | ⚪ |
 | Image to printer raster (dithering) | ⚪ | ⚪ |
 | Bluetooth Classic SPP (old receipt printers) | ⚪ | ❌ not possible (MFi only) |
@@ -54,7 +58,8 @@ mock that talks the same protocol, not against the actual camera model.
 - **ColorOS (OPPO / OnePlus / realme):**
   - `adb shell pm grant` is silently ignored, so permissions must be allowed on screen.
   - `joinWifi` first shows an app chooser; pick "Settings".
-  - USB OTG switches itself off after a few minutes idle.
+  - USB OTG switches itself off after about 10 minutes idle. Turn it back on in Settings → Additional Settings, then replug the device.
+  - Android asks for USB permission again after every replug.
 - **Android `joinWifi`** binds the whole app to the device network. Metro reloads and the internet are unreachable until `releaseWifi()`.
 - **ESP32 Arduino core 4.0.0:** `USBVendor` never receives data, so the host's bulk writes stall. This is a core bug, not the library's. [`tools/esp32-testdevice`](tools/esp32-testdevice) shows the workaround.
 
@@ -66,7 +71,7 @@ So far only one phone and simulated devices have been tested. Reports and patche
 - **Other Android brands:** Samsung, Pixel, Xiaomi and so on, especially for `joinWifi`, BLE and USB permissions.
 - **Real printers:** Epson, Star, Xprinter and other ESC/POS printers, over Wi-Fi, BLE or USB.
 - **Real Wi-Fi cameras** behind transports A–D, and RTSP cameras.
-- **USB cameras (UVC)** once that lands.
+- **USB cameras (UVC):** real webcams on any Android phone.
 
 Please [open an issue](https://github.com/ng-jk/react-native-device-link/issues) with:
 - the device model and OS version;
@@ -86,6 +91,7 @@ The native layer is kept small. It covers only what JavaScript cannot do:
 | mDNS / Bonjour browse + resolve | `NsdManager` | `NWBrowser` |
 | Bluetooth LE (scan, connect, write, notify) | `BluetoothGatt` | `CoreBluetooth` |
 | USB host bulk transfer | `UsbManager` | not possible (MFi only) |
+| USB UVC cameras (webcams over OTG) | `UsbManager` + usbfs isochronous streaming (`uvc_stream.c`) | not supported, see below |
 | Join a device's Wi-Fi AP | `WifiNetworkSpecifier` + `bindProcessToNetwork` | `NEHotspotConfiguration` |
 | `<RtspView>` native video | Media3 ExoPlayer | **placeholder**, see below |
 
@@ -95,7 +101,7 @@ and (to add) ZPL, IPP, ONVIF, WS-Discovery and PTP/IP.
 ## Install (in an Expo / prebuild app)
 
 ```bash
-npx expo install ./path/to/react_native_connector
+npx expo install react-native-device-link
 ```
 
 `app.json`:
@@ -121,6 +127,15 @@ Plugin options:
 | `cleartextTraffic` | `true` | Android: allow `http://` to local devices |
 
 Then run `npx expo prebuild` and build a dev client. This does not work in Expo Go.
+
+Android permissions come from the library's manifest: network, Wi-Fi, Bluetooth, and `CAMERA`
+(Android only lets apps that hold it use USB cameras; the camera feature is marked optional, so
+the app still installs on devices without a camera). An app that never uses USB cameras can drop
+it in its own `AndroidManifest.xml`:
+
+```xml
+<uses-permission android:name="android.permission.CAMERA" tools:node="remove" />
+```
 
 ## Usage
 
@@ -166,6 +181,16 @@ if (dev && (await Usb.requestPermission(dev.name))) {
 
 // Wi-Fi cameras (Android): DeviceLinkCamera + <CameraPreview>, options in src/camera/types.ts
 // transports: 'uav-udp' | 'rtl-http' | 'mtk-http' | 'mrkv-tcp' | 'mjpeg-http'
+
+// USB webcam (UVC) over OTG (Android)
+import { UsbCamera, CameraPreview, DeviceLinkCamera } from 'react-native-device-link';
+const [cam] = await UsbCamera.list();
+const info = await UsbCamera.open(cam.name); // CAMERA + USB permission dialogs, then formats
+await UsbCamera.startStream({ width: 1280, height: 720 }); // MJPEG preferred, YUY2 fallback
+<CameraPreview style={{ width: 320, height: 180 }} />    // or DeviceLinkCamera.addListener('onFrame', ...)
+const { uri } = await UsbCamera.snapshot();               // JPEG in the app cache
+await UsbCamera.close();
+
 // Camera on its own hotspot, then live video
 await joinWifi('CAMERA-1234', 'password');
 <RtspView style={{ width: 320, height: 180 }} url="rtsp://192.168.1.1:554/live" />
@@ -181,6 +206,36 @@ releaseWifi();
 - **iOS Local Network permission** has no request API. The prompt appears on first socket or browse. Until it is allowed, mDNS waits and TCP connects fail.
 - **BLE** operations per device are queued in JS. Writes without response are flow-controlled natively.
 
+## USB cameras (UVC)
+
+| Platform | UVC cameras |
+|---|---|
+| Android 7+ with USB host (OTG) | **Supported.** MJPEG and YUY2 formats, isochronous and bulk endpoints |
+| iOS (iPhone) | **Not supported.** iPhone has no API for USB cameras |
+| iPadOS 17+ | Not implemented yet. iPadOS exposes UVC cameras as AVFoundation external cameras; adding it needs a real iPad to test on |
+
+How it works on Android: Kotlin parses the camera's descriptors, negotiates the format
+(UVC probe/commit) and picks the alternate setting. Streaming runs in a small C file
+(`android/src/main/cpp/uvc_stream.c`, about 250 lines, no third-party code) that submits
+isochronous URBs on the `UsbDeviceConnection` file descriptor, because the Java USB API has
+no isochronous transfers. Frames leave as JPEG (YUY2 is converted on the phone; MJPEG frames
+get the standard Huffman tables inserted when the camera omits them), so they share
+`onFrame`, `<CameraPreview>`, snapshots and recording with the Wi-Fi cameras.
+
+Permissions: Android 9+ only lets an app use a USB device with a video interface if it
+holds the `CAMERA` runtime permission, and otherwise refuses USB access without showing a
+dialog. The library declares `CAMERA` (with the camera feature marked optional) and asks for
+it before the USB dialog. This also applies to the generic USB transport when the device is
+a composite with a camera interface.
+
+Limits:
+
+- One USB camera at a time, and it replaces any Wi-Fi camera stream.
+- Formats other than MJPEG and YUY2 (H.264, NV12) are not offered.
+- Camera controls (exposure, focus, white balance) are not exposed yet.
+- The phone must supply enough power over OTG; some phones (ColorOS) also switch OTG off after a few idle minutes.
+- The Android Camera2 "external camera" path is not used: few phones ship that HAL, and where they do the system camera service owns the device.
+
 ## Layout
 
 ```
@@ -189,6 +244,10 @@ android/.../devicelink/
   DeviceLinkModule.kt   module definition
   TcpManager.kt UdpManager.kt MdnsManager.kt BleManager.kt
   UsbTransport.kt WifiController.kt RtspView.kt
+  DeviceLinkCameraModule.kt   Wi-Fi cameras (A-D) and USB UVC cameras (F)
+  UvcCamera.kt                UVC descriptors, probe/commit, frame conversion
+android/src/main/cpp/
+  uvc_stream.c          isochronous/bulk UVC streaming over usbfs
 ios/
   DeviceLinkModule.swift
   TcpManager.swift UdpManager.swift MdnsManager.swift BleManager.swift
@@ -196,5 +255,5 @@ ios/
 app.plugin.js            Expo config plugin (Info.plist, entitlements, manifest)
 example/                 Expo test app with a button per feature
 tools/mock-devices.mjs   Node mock of every camera transport, printer and SSDP
-tools/esp32-testdevice/  ESP32-S3 firmware: camera hotspot + BLE printer + USB printer
+tools/esp32-testdevice/  ESP32-S3 firmware: camera hotspot + BLE printer + USB printer and UVC camera
 ```

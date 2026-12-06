@@ -25,6 +25,10 @@
   <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
   <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="32" />
 
+  <!-- USB (UVC) cameras: Android 9+ requires CAMERA before it grants access to a USB video device -->
+  <uses-permission android:name="android.permission.CAMERA" />
+
   <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+  <uses-feature android:name="android.hardware.camera" android:required="false" />
   <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 </manifest>

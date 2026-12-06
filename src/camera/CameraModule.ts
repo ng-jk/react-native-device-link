@@ -14,6 +14,8 @@ import type {
   PortScanResult,
   RecordingOptions,
   RecordingResult,
+  UsbCameraInfo,
+  UsbCameraStreamOptions,
 } from './types';
 
 declare class DeviceLinkCameraNative extends NativeModule<CameraEvents> {
@@ -32,6 +34,15 @@ declare class DeviceLinkCameraNative extends NativeModule<CameraEvents> {
   /** MTK (transport C) only. Resolves with the bytes sent, as hex. */
   sendMtkCommandAsync(name: MtkCommand, value?: number | null): Promise<string>;
   downloadMtkStillsAsync(options: MtkStillsOptions): Promise<MtkStillsResult>;
+
+  // Transport F: USB UVC cameras (Android only). Frames arrive through onFrame and
+  // <CameraPreview>, and stopStreamAsync, captureLatestFrameAsync, recording and
+  // disconnectAsync work the same as for the Wi-Fi cameras.
+  /** UVC cameras attached over USB OTG. Formats are only listed once a camera is open. */
+  listUsbCamerasAsync(): Promise<UsbCameraInfo[]>;
+  /** Asks for USB permission if needed (system dialog), then opens the camera. Resolves with its formats. */
+  openUsbCameraAsync(name: string): Promise<UsbCameraInfo>;
+  startUsbStreamAsync(options?: UsbCameraStreamOptions): Promise<CameraStatus>;
 }
 
 /** Null where the camera module is not available yet (currently iOS). */

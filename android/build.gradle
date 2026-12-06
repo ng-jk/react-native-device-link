@@ -8,9 +8,19 @@ version = '0.1.0'
 
 android {
   namespace "expo.modules.devicelink"
+  if (rootProject.ext.has("ndkVersion")) {
+    ndkVersion rootProject.ext.ndkVersion
+  }
   defaultConfig {
     versionCode 1
     versionName "0.1.0"
+    consumerProguardFiles "consumer-rules.pro"
+  }
+  // USB UVC cameras: isochronous streaming over usbfs (src/main/cpp/uvc_stream.c)
+  externalNativeBuild {
+    cmake {
+      path "src/main/cpp/CMakeLists.txt"
+    }
   }
   lintOptions {
     abortOnError false

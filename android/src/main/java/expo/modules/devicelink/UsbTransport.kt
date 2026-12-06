@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.usb.UsbConstants
+import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbInterface
@@ -13,13 +14,52 @@ import android.hardware.usb.UsbManager
 import android.os.Build
 import android.util.Base64
 import androidx.core.content.ContextCompat
+import expo.modules.interfaces.permissions.Permissions
+import expo.modules.interfaces.permissions.PermissionsResponseListener
+import expo.modules.interfaces.permissions.PermissionsStatus
 import expo.modules.kotlin.Promise
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
+internal fun hasVideoInterface(device: UsbDevice): Boolean =
+  (0 until device.interfaceCount).any { device.getInterface(it).interfaceClass == UsbConstants.USB_CLASS_VIDEO }
+
+/**
+ * Shows the system USB permission dialog if needed and reports whether access was granted.
+ * Android 9+ refuses USB access to any device with a video interface (webcams, but also
+ * composite devices such as a printer that has a camera) unless the app holds CAMERA, and
+ * does so without showing a dialog. So for those devices CAMERA is requested first.
+ */
+internal fun requestUsbPermission(context: Context, device: UsbDevice, permissions: Permissions?, onResult: (Boolean) -> Unit) {
+  val usb = context.getSystemService(Context.USB_SERVICE) as UsbManager
+  if (usb.hasPermission(device)) return onResult(true)
+  val camera = android.Manifest.permission.CAMERA
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && hasVideoInterface(device) &&
+    permissions != null && !permissions.hasGrantedPermissions(camera)
+  ) {
+    permissions.askForPermissions(PermissionsResponseListener { result ->
+      if (result[camera]?.status == PermissionsStatus.GRANTED) requestUsbPermission(context, device, null, onResult)
+      else onResult(false)
+    }, camera)
+    return
+  }
+
+  val action = "${context.packageName}.DEVICE_LINK_USB_PERMISSION"
+  val receiver = object : BroadcastReceiver() {
+    override fun onReceive(c: Context, intent: Intent) {
+      context.unregisterReceiver(this)
+      onResult(intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false))
+    }
+  }
+  ContextCompat.registerReceiver(context, receiver, IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED)
+  val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+  val intent = Intent(action).setPackage(context.packageName)
+  usb.requestPermission(device, PendingIntent.getBroadcast(context, 0, intent, flags))
+}
+
 /** USB host bulk transfer: covers USB printers (class 7) and most vendor-specific serial-style devices. */
-class UsbTransport(private val context: Context, private val emit: Emitter) {
+class UsbTransport(private val context: Context, private val emit: Emitter, private val permissions: () -> Permissions?) {
   private class Conn(
     val connection: UsbDeviceConnection,
     val iface: UsbInterface,
@@ -47,19 +87,7 @@ class UsbTransport(private val context: Context, private val emit: Emitter) {
 
   fun requestPermission(name: String, promise: Promise) {
     val device = usb.deviceList[name] ?: return promise.reject("ERR_USB_DEVICE", "USB device $name not found", null)
-    if (usb.hasPermission(device)) return promise.resolve(true)
-
-    val action = "${context.packageName}.DEVICE_LINK_USB_PERMISSION"
-    val receiver = object : BroadcastReceiver() {
-      override fun onReceive(c: Context, intent: Intent) {
-        context.unregisterReceiver(this)
-        promise.resolve(intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false))
-      }
-    }
-    ContextCompat.registerReceiver(context, receiver, IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED)
-    val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
-    val intent = Intent(action).setPackage(context.packageName)
-    usb.requestPermission(device, PendingIntent.getBroadcast(context, 0, intent, flags))
+    requestUsbPermission(context, device, permissions()) { promise.resolve(it) }
   }
 
   fun open(id: String, name: String) {

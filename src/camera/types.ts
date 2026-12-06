@@ -2,6 +2,9 @@ export type CameraState = 'idle' | 'connecting' | 'connected' | 'streaming' | 'e
 
 export type CameraStatus = {
   state: CameraState;
+  transport?: CameraTransport;
+  /** USB device name (`/dev/bus/usb/...`) while a USB camera is open. */
+  usbDevice?: string;
   host?: string;
   port?: number;
   ssid?: string;
@@ -21,8 +24,10 @@ export type ActiveWifiInfo = {
  * - `mtk-http`: HTTP MJPEG + TCP 8150 commands + TCP 15002 button + HTTP 18196 stills (transport C)
  * - `mrkv-tcp`: TCP 40005 MJPEG blocks or raw H.264, button on TCP 40004 (transport D)
  * - `mjpeg-http`: any plain HTTP MJPEG stream
+ * - `uvc-usb`: USB Video Class camera over USB OTG (transport F, Android only).
+ *   Use `openUsbCameraAsync` / `startUsbStreamAsync` instead of connect/startStream.
  */
-export type CameraTransport = 'uav-udp' | 'rtl-http' | 'mtk-http' | 'mrkv-tcp' | 'mjpeg-http';
+export type CameraTransport = 'uav-udp' | 'rtl-http' | 'mtk-http' | 'mrkv-tcp' | 'mjpeg-http' | 'uvc-usb';
 
 export type CameraConnectOptions = {
   /** Join this Wi-Fi first (Android 10+ shows a system dialog). Omit to use the current Wi-Fi. */
@@ -80,6 +85,38 @@ export type MtkCommand =
 export type MtkStillsOptions = { host?: string; port?: number; startIndex?: number; maxImages?: number };
 export type MtkStillsResult = {
   images: { uri: string; index: number | null; total: number | null; bytes: number }[];
+};
+
+/** A USB Video Class camera attached over USB OTG (transport F). */
+export type UsbCameraInfo = {
+  /** Pass this to `openUsbCameraAsync`. */
+  name: string;
+  vendorId: number;
+  productId: number;
+  productName?: string | null;
+  manufacturerName?: string | null;
+  hasPermission: boolean;
+  /** Present once the camera is open (`openUsbCameraAsync` result). */
+  formats?: UsbCameraFormat[];
+};
+
+export type UsbCameraFormat = {
+  /** `mjpeg` is passed through; `yuyv` (YUY2) is converted to JPEG on the phone. */
+  format: 'mjpeg' | 'yuyv';
+  width: number;
+  height: number;
+  /** Frame rates the camera offers at this size, highest first. */
+  fps: number[];
+};
+
+export type UsbCameraStreamOptions = {
+  /** Defaults to MJPEG when the camera has it (less USB bandwidth, no conversion). */
+  format?: 'mjpeg' | 'yuyv';
+  /** The closest size the camera offers is used. Defaults to about 640x480. */
+  width?: number;
+  height?: number;
+  /** The closest rate the camera offers is used. Defaults to the camera's default. */
+  fps?: number;
 };
 
 export type FrameEvent = {

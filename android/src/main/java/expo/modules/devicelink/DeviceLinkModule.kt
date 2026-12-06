@@ -33,7 +33,7 @@ class DeviceLinkModule : Module() {
   private val udpLazy = lazy { UdpManager(context, emit) }
   private val mdnsLazy = lazy { MdnsManager(context, emit) }
   private val bleLazy = lazy { BleManager(context, emit) }
-  private val usbLazy = lazy { UsbTransport(context, emit) }
+  private val usbLazy = lazy { UsbTransport(context, emit) { appContext.permissions } }
   private val wifiLazy = lazy { WifiController(context, emit) }
 
   private val tcp by tcpLazy

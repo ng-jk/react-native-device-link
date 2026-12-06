@@ -78,6 +78,8 @@ class DeviceLinkCameraModule : Module() {
   @Volatile private var latestFrameHeight = 480
   @Volatile private var latestFrameBytes: ByteArray? = null
   @Volatile private var lastJavaScriptFrameAt = 0L
+  // Transport F: USB UVC camera, open between openUsbCameraAsync and disconnectAsync.
+  @Volatile private var uvc: UvcCamera? = null
 
   override fun definition() = ModuleDefinition {
     Name("DeviceLinkCamera")
@@ -95,13 +97,20 @@ class DeviceLinkCameraModule : Module() {
     AsyncFunction("scanPortsAsync") { options: Map<String, Any?>, promise: Promise -> scanPorts(options, promise) }
     AsyncFunction("sendMtkCommandAsync") { name: String, value: Int?, promise: Promise -> sendMtkCommand(name, value, promise) }
     AsyncFunction("downloadMtkStillsAsync") { options: Map<String, Any?>, promise: Promise -> downloadMtkStills(options, promise) }
+    AsyncFunction("listUsbCamerasAsync") { UvcCamera.list(reactContext()) }
+    AsyncFunction("openUsbCameraAsync") { name: String, promise: Promise -> openUsbCamera(name, promise) }
+    AsyncFunction("startUsbStreamAsync") { options: Map<String, Any?>? -> startUsbStream(options ?: emptyMap()); statusMap() }
+    OnDestroy { stopStream(); closeUsbCamera() }
     View(CameraPreviewView::class) {}
   }
 
   private fun reactContext(): Context = appContext.reactContext ?: throw IllegalStateException("React context is unavailable")
 
   private fun statusMap(): Map<String, Any> = buildMap {
-    put("state", state); host?.let { put("host", it) }; put("port", port); ssid?.let { put("ssid", it) }; message?.let { put("message", it) }
+    put("state", state); message?.let { put("message", it) }
+    val camera = uvc
+    if (camera != null) { put("transport", "uvc-usb"); put("usbDevice", camera.deviceName); return@buildMap }
+    host?.let { put("host", it) }; put("port", port); ssid?.let { put("ssid", it) }; put("transport", transport)
   }
 
   private fun updateState(next: String, detail: String? = null) {
@@ -704,13 +713,15 @@ class DeviceLinkCameraModule : Module() {
     runCatching { mrkvButtonServer?.close() }; mrkvButtonServer = null
     runCatching { mtkControlSocket?.close() }; mtkControlSocket = null
     runCatching { mtkButtonSocket?.close() }; mtkButtonSocket = null
-    if (previousThread != null && previousThread !== Thread.currentThread()) runCatching { previousThread.join(600) }
+    uvc?.stop()
+    if (previousThread != null && previousThread !== Thread.currentThread()) runCatching { previousThread.join(if (uvc != null) 2000 else 600) }
     streamThread = null
     if (state == "streaming") updateState("connected", "Stream stopped")
   }
 
   private fun disconnect() {
     stopStream()
+    closeUsbCamera()
     val manager = reactContext().getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     networkCallback?.let { runCatching { manager.unregisterNetworkCallback(it) } }
     networkCallback = null; selectedNetwork = null; updateState("idle", "Disconnected")
@@ -894,12 +905,84 @@ class DeviceLinkCameraModule : Module() {
   }
 
   private fun captureLatestFrame(): Map<String, Any> {
-    val bytes = latestFrameBytes ?: throw IllegalStateException("The Wi-Fi camera has not produced a frame yet")
+    val bytes = latestFrameBytes ?: throw IllegalStateException("The camera has not produced a frame yet")
     val directory = File(reactContext().cacheDir, "DeviceLinkCaptures").apply { mkdirs() }
-    val file = File(directory, "wifi-${System.currentTimeMillis()}.jpg")
+    val file = File(directory, "${if (uvc != null) "usb" else "wifi"}-${System.currentTimeMillis()}.jpg")
     file.writeBytes(bytes)
-    debug("PHOTO_CAPTURED", "Saved the latest Wi-Fi camera frame", details = mapOf("uri" to file.toURI().toString(), "bytes" to bytes.size))
+    debug("PHOTO_CAPTURED", "Saved the latest camera frame", details = mapOf("uri" to file.toURI().toString(), "bytes" to bytes.size))
     return mapOf("uri" to android.net.Uri.fromFile(file).toString(), "width" to latestFrameWidth, "height" to latestFrameHeight)
+  }
+
+  // ---------------------------------------------------------------------------
+  // Transport F: USB Video Class cameras (Android USB host). See UvcCamera.kt.
+
+  private fun openUsbCamera(name: String, promise: Promise) {
+    val context = reactContext()
+    val usb = context.getSystemService(Context.USB_SERVICE) as android.hardware.usb.UsbManager
+    val device = usb.deviceList[name] ?: return promise.reject("ERR_USB_DEVICE", "USB device $name not found", null)
+    stopStream()
+    closeUsbCamera()
+    selectedNetwork = null; host = null
+    debug("UVC_OPEN", "Opening USB camera", details = mapOf("device" to name, "vendorId" to device.vendorId, "productId" to device.productId))
+    // Also asks for CAMERA first, which Android requires for USB video devices.
+    requestUsbPermission(context, device, appContext.permissions) { granted ->
+      if (!granted) {
+        debug("UVC_PERMISSION_DENIED", "USB permission was denied", "warn", mapOf("device" to name))
+        return@requestUsbPermission promise.reject("ERR_USB_PERMISSION", "USB permission for $name was denied (USB cameras also need the CAMERA permission)", null)
+      }
+      Thread({
+        try {
+          val camera = UvcCamera.open(context, name)
+          uvc = camera
+          transport = "uvc-usb"
+          val info = camera.info(usb)
+          debug("UVC_OPENED", "USB camera opened", details = mapOf("device" to name, "formats" to (info["formats"] as List<*>).size))
+          updateState("connected", "USB camera ${info["productName"] ?: name}")
+          promise.resolve(info)
+        } catch (error: Exception) {
+          debug("UVC_OPEN_FAILED", error.message ?: "Could not open the USB camera", "error", mapOf("device" to name), error)
+          promise.reject("ERR_UVC_OPEN", error.message ?: "Could not open the USB camera", error)
+        }
+      }, "DeviceLinkCam-UvcOpen").apply { isDaemon = true; start() }
+    }
+  }
+
+  private fun startUsbStream(options: Map<String, Any?>) {
+    stopStream()
+    val camera = uvc ?: throw IllegalStateException("No USB camera is open. Call openUsbCameraAsync first.")
+    transport = "uvc-usb"
+    running = true
+    updateState("streaming", "Starting USB camera")
+    streamThread = Thread({
+      try {
+        val error = camera.stream(
+          options,
+          keepRunning = { running && uvc === camera },
+          onJpeg = { jpeg, width, height -> emitFrame(jpeg, width, height) },
+          debug = { code, text, details ->
+            debug(code, text, details = details)
+            if (code == "UVC_NEGOTIATED" && running) {
+              updateState("streaming", "Receiving USB camera ${details["format"]} ${details["width"]}x${details["height"]}")
+            }
+          }
+        )
+        if (error != null && running) {
+          debug("UVC_STREAM_ERROR", error, "error")
+          running = false
+          updateState("error", error)
+        }
+      } catch (error: Exception) {
+        debug("UVC_STREAM_EXCEPTION", error.message ?: "USB camera stream failed", "error", mapOf("exception" to error.javaClass.name), error)
+        if (running) { running = false; updateState("error", error.message ?: "USB camera stream failed") }
+      }
+    }, "DeviceLinkCam-uvc-usb").apply { isDaemon = true; start() }
+  }
+
+  private fun closeUsbCamera() {
+    val camera = uvc ?: return
+    uvc = null
+    runCatching { camera.close() }
+    debug("UVC_CLOSED", "USB camera closed", details = mapOf("device" to camera.deviceName))
   }
 
   @Synchronized private fun startRecording(options: Map<String, Any?>): Map<String, Any> {
